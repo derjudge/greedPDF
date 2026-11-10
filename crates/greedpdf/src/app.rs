@@ -290,6 +290,9 @@ pub struct App {
     dragging: bool,
     hover_link: bool,
     wheel_acc: f32,
+    /// Poignée de l'ascenseur saisie : décalage du curseur dans la poignée.
+    sb_drag: Option<f32>,
+    sb_hover: bool,
     /// Défilement poussé contre le bord de la page (molette → page ±1).
     wheel_edge: f32,
     rotation: u32,
@@ -368,6 +371,8 @@ impl App {
             dragging: false,
             hover_link: false,
             wheel_acc: 0.0,
+            sb_drag: None,
+            sb_hover: false,
             wheel_edge: 0.0,
             rotation: 0,
             selection: None,
@@ -429,7 +434,64 @@ impl App {
         let (w, h) = self.gpu.as_ref().map_or((1, 1), |g| g.size());
         let x = self.sidebar_width();
         let y = self.top_h();
-        Rect::new(x, y, (w as f32 - x).max(1.0), (h as f32 - y).max(1.0))
+        Rect::new(x, y, (w as f32 - x - self.scrollbar_w()).max(1.0), (h as f32 - y).max(1.0))
+    }
+
+    /// Largeur de l'ascenseur (à droite de la zone d'affichage).
+    fn scrollbar_w(&self) -> f32 {
+        (self.text_px() * 0.9).round()
+    }
+
+    /// Glissière de l'ascenseur.
+    fn scrollbar(&self) -> Rect {
+        let a = self.area();
+        Rect::new(a.x + a.w, a.y, self.scrollbar_w(), a.h)
+    }
+
+    /// Part de la page courante visible en hauteur (≤ 1) et position dans
+    /// la page (0 = haut, 1 = bas).
+    fn page_scroll(&self) -> (f32, f32) {
+        let (_, _, d) = self.scales(self.current);
+        let (_, ph) = page_px(self.disp_size(self.current), d);
+        let (ph, vh) = (ph as f32, self.area().h);
+        if ph <= vh { (1.0, 0.0) } else { (vh / ph, (-self.origin.1 / (ph - vh)).clamp(0.0, 1.0)) }
+    }
+
+    /// Poignée de l'ascenseur : chaque page compte pour une unité, la vue
+    /// en couvre la part visible de la page courante.
+    fn scroll_thumb(&self) -> Rect {
+        let t = self.scrollbar();
+        let n = self.engine.as_ref().map_or(1, |e| e.page_count).max(1) as f32;
+        let (vis, frac) = self.page_scroll();
+        let h = (t.h * vis / n).max(t.w * 2.5).min(t.h);
+        let range = n - vis;
+        let pos = if range > 0.0 { (self.current as f32 + frac * (1.0 - vis)) / range } else { 0.0 };
+        Rect::new(t.x, (t.y + (t.h - h) * pos.clamp(0.0, 1.0)).round(), t.w, h.round())
+    }
+
+    /// Place la vue d'après la poignée dont le haut est à l'ordonnée `y`.
+    fn scroll_to_thumb(&mut self, y: f32) {
+        let t = self.scrollbar();
+        let th = self.scroll_thumb().h;
+        let pos = if t.h > th { ((y - t.y) / (t.h - th)).clamp(0.0, 1.0) } else { 0.0 };
+        let n = self.engine().page_count;
+        let (vis, _) = self.page_scroll();
+        let p = pos * (n as f32 - vis);
+        let page = if vis >= 1.0 { p.round() } else { p.floor() }.clamp(0.0, (n - 1) as f32) as usize;
+        let frac = if vis < 1.0 { ((p - page as f32) / (1.0 - vis)).clamp(0.0, 1.0) } else { 0.0 };
+        let (_, _, d) = self.scales(page);
+        let (_, ph) = page_px(self.disp_size(page), d);
+        let oy = -frac * (ph as f32 - self.area().h).max(0.0);
+        if page != self.current {
+            self.start_nav(format!("ascenseur → page {}", page + 1));
+            self.current = page;
+            self.origin.1 = oy;
+            self.wheel_edge = 0.0;
+            self.after_page_change();
+        } else if (oy - self.origin.1).abs() >= 0.5 {
+            self.origin.1 = oy;
+            self.update_view();
+        }
     }
 
     /// Hauteur des boutons et du champ de la barre.
@@ -711,7 +773,7 @@ impl App {
 
     fn link_at(&self, x: f32, y: f32) -> Option<LinkTarget> {
         let r = self.page_rect();
-        if !r.contains(x, y) || x < self.sidebar_width() {
+        if !r.contains(x, y) || x < self.sidebar_width() || x >= self.scrollbar().x {
             return None;
         }
         let (px, py) = self.screen_to_page(x, y);
@@ -1768,6 +1830,17 @@ impl App {
 
     fn on_cursor(&mut self, x: f32, y: f32) {
         self.cursor = (x, y);
+        // Poignée de l'ascenseur saisie.
+        if let Some(grab) = self.sb_drag {
+            self.scroll_to_thumb(y - grab);
+            self.request_redraw();
+            return;
+        }
+        let hover = self.engine.is_some() && self.scroll_thumb().contains(x, y);
+        if hover != self.sb_hover {
+            self.sb_hover = hover;
+            self.request_redraw();
+        }
         // Survol d'un menu.
         if self.menu.is_some() {
             let h = self.menu_item_at(x, y);
@@ -1814,7 +1887,7 @@ impl App {
         }
         let icon = if self.page_field().contains(x, y) || self.search_field().contains(x, y) {
             CursorIcon::Text
-        } else if y < self.top_h() || x < self.sidebar_width() {
+        } else if y < self.top_h() || x < self.sidebar_width() || x >= self.scrollbar().x {
             CursorIcon::Default
         } else if self.link_at(x, y).is_some() {
             CursorIcon::Pointer
@@ -1929,6 +2002,18 @@ impl App {
                 if y < self.top_h() {
                     return; // reste des barres
                 }
+                if self.scrollbar().contains(x, y) {
+                    // Ascenseur : saisie de la poignée (centrée sous le curseur
+                    // si le clic tombe à côté), avec une entrée d'historique.
+                    let th = self.scroll_thumb();
+                    let grab = if th.contains(x, y) { y - th.y } else { th.h / 2.0 };
+                    self.back.push(self.pos());
+                    self.forward.clear();
+                    self.sb_drag = Some(grab);
+                    self.scroll_to_thumb(y - grab);
+                    self.request_redraw();
+                    return;
+                }
                 if x >= self.sidebar_width() {
                     let anchor = self.page_text().and_then(|t| {
                         let (px, py) = self.screen_to_page(x, y);
@@ -1941,6 +2026,10 @@ impl App {
                 }
             }
             (MouseButton::Left, ElementState::Released) => {
+                if self.sb_drag.take().is_some() {
+                    self.request_redraw();
+                    return;
+                }
                 let was_selecting = self.selecting;
                 let pressed = self.sel_press.take().is_some();
                 self.selecting = false;
@@ -1962,7 +2051,7 @@ impl App {
                 self.press = None;
                 self.dragging = false;
                 self.set_cursor(CursorIcon::Default);
-                if !was_drag && x >= self.sidebar_width() && y >= self.top_h() && self.props.is_none() {
+                if !was_drag && x >= self.sidebar_width() && x < self.scrollbar().x && y >= self.top_h() && self.props.is_none() {
                     self.open_context_menu(x, y);
                 }
             }
@@ -2494,6 +2583,17 @@ impl App {
                     rot: 0,
                 });
             }
+        // Ascenseur.
+        let sb = self.scrollbar();
+        items.push(Draw { tex: g.white(), dest: sb, tint: [0.09, 0.09, 0.1, 1.0], rot: 0 });
+        items.push(Draw { tex: g.white(), dest: Rect::new(sb.x, sb.y, 1.0, sb.h), tint: [0.2, 0.2, 0.22, 1.0], rot: 0 });
+        let th = self.scroll_thumb();
+        let active = self.sb_drag.is_some();
+        let hv = active || th.contains(self.cursor.0, self.cursor.1);
+        let m = (sb.w * 0.2).round().max(2.0);
+        let dest = Rect::new(th.x + m, th.y + 2.0, (th.w - 2.0 * m).max(2.0), (th.h - 4.0).max(4.0));
+        let tint = if active { [0.16, 0.36, 0.7, 1.0] } else if hv { [0.55, 0.55, 0.58, 1.0] } else { [0.38, 0.38, 0.41, 1.0] };
+        items.push(Draw { tex: g.white(), dest, tint, rot: 0 });
     }
 
     // ------------------------------------------------------------- script
