@@ -1526,7 +1526,12 @@ impl App {
         let alt = self.modifiers.alt_key();
 
         // Ctrl+F : champ de recherche ; F3 / Maj+F3 : résultat suivant / précédent.
-        if ctrl && matches!(logical, Key::Character(c) if c.eq_ignore_ascii_case("f")) {
+        // (touche logique « f » ou touche physique F : avec Ctrl, certaines
+        // dispositions ou plateformes ne livrent pas le caractère « f »).
+        if ctrl
+            && (matches!(logical, Key::Character(c) if c.eq_ignore_ascii_case("f"))
+                || physical == PhysicalKey::Code(KeyCode::KeyF))
+        {
             self.open_search();
             return;
         }
