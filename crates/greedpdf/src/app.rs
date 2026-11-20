@@ -2894,6 +2894,7 @@ impl ApplicationHandler<UserEvent> for App {
         if let Some(m) = el.primary_monitor() {
             attrs = attrs.with_inner_size(m.size());
         }
+        attrs = attrs.with_window_icon(window_icon());
         let window = Arc::new(el.create_window(attrs.with_maximized(true)).expect("création de la fenêtre"));
         self.scale_factor = window.scale_factor() as f32;
         let gpu = match Gpu::new(window) {
@@ -3054,6 +3055,18 @@ fn save_dialog(name: &str, title: &str) -> Option<std::path::PathBuf> {
         d = d.set_directory(dir);
     }
     d.save_file()
+}
+
+/// Icône de la fenêtre : le logo embarqué dans le binaire (X11 ; sous Wayland
+/// l'icône vient du fichier .desktop).
+fn window_icon() -> Option<winit::window::Icon> {
+    let mut reader = png::Decoder::new(std::io::Cursor::new(&include_bytes!("../../../assets/greedpdf-64.png")[..]))
+        .read_info()
+        .ok()?;
+    let mut buf = vec![0; reader.output_buffer_size()?];
+    let info = reader.next_frame(&mut buf).ok()?;
+    buf.truncate(info.buffer_size());
+    winit::window::Icon::from_rgba(buf, info.width, info.height).ok()
 }
 
 /// Écrit une image RGBA en PNG (extension .png ajoutée si absente).

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=greedPDF
+GenericName=Lecteur PDF
+Comment=Lecteur PDF rapide
+Exec=greedpdf %f
+Icon=greedpdf
+Terminal=false
+Categories=Office;Viewer;
+MimeType=application/pdf;
+StartupWMClass=greedpdf

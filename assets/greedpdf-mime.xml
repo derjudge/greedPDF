@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Les fichiers PDF prennent l'icône de greedPDF dans le gestionnaire de fichiers. -->
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/pdf">
+    <icon name="greedpdf"/>
+  </mime-type>
+</mime-info>
