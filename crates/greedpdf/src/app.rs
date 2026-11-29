@@ -2895,6 +2895,15 @@ impl ApplicationHandler<UserEvent> for App {
             attrs = attrs.with_inner_size(m.size());
         }
         attrs = attrs.with_window_icon(window_icon());
+        // app_id Wayland / WM_CLASS X11 = nom du fichier .desktop : c'est ce qui
+        // permet au bureau (GNOME, KDE…) d'afficher le logo dans le dock et Alt+Tab.
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            use winit::platform::wayland::WindowAttributesExtWayland;
+            use winit::platform::x11::WindowAttributesExtX11;
+            attrs = WindowAttributesExtWayland::with_name(attrs, "greedpdf", "greedpdf");
+            attrs = WindowAttributesExtX11::with_name(attrs, "greedpdf", "greedpdf");
+        }
         let window = Arc::new(el.create_window(attrs.with_maximized(true)).expect("création de la fenêtre"));
         self.scale_factor = window.scale_factor() as f32;
         let gpu = match Gpu::new(window) {

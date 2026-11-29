@@ -17,6 +17,14 @@ cargo build --release
 ./target/release/greedpdf livre.pdf            # option : --page 42
 ```
 
+Installation avec intégration au bureau (lanceur, logo dans le dock et
+Alt+Tab, icône des fichiers PDF ; nécessite ImageMagick) :
+
+```bash
+cargo install --path crates/greedpdf
+assets/install-desktop.sh
+```
+
 ## Raccourcis
 
 | Action | Touches / souris |
